@@ -152,6 +152,9 @@ td.chg{color:var(--accent2);font-weight:700}
 }
 
 .bugnote{color:#ffcf9a;font-size:11px;margin-top:3px}
+.mv.aipick{box-shadow:inset 0 0 0 1px #ff8f8f}
+.tag.aitag{background:#4a1f1f;color:#ffb3b3;border:1px solid #b04545}
+.ai1{font-size:10.5px;color:#ffb38a;margin-top:1px}
 .badge.req.M{background:#4a1f1f;border-color:#b04545;color:#ffb3b3}
 .badge.req.O,.badge.req.S{background:#1d3550;border-color:#2f6aa8;color:#a9d1ff}
 .badge.req.lock{background:#352a4f;border-color:#7a64b8;color:#d5c8ff}
@@ -604,8 +607,10 @@ function runMove(attSet, defSet, moveName, crit, attIsMine, t){
   let side = '';
   try{ const rc = r.recoil(); if(rc && rc.recoil && (Array.isArray(rc.recoil) ? rc.recoil[1] > 0 : rc.recoil > 0)){ const v = Array.isArray(rc.recoil) ? rc.recoil : [rc.recoil, rc.recoil]; side = `Recoil ${v[0]}-${v[1]}%` + (MOVES[moveName] && MOVES[moveName].recoilNew ? ' (1/3)' : ''); } }catch(e){}
   try{ const rv = r.recovery(); if(!side && rv && rv.recovery && (Array.isArray(rv.recovery) ? rv.recovery[1] > 0 : rv.recovery > 0)){ const v = Array.isArray(rv.recovery) ? rv.recovery : [rv.recovery, rv.recovery]; side = `Heals ${Math.round(v[0] / a.maxHP() * 1000) / 10}-${Math.round(v[1] / a.maxHP() * 1000) / 10}%`; } }catch(e){}
+  let one = null;
+  if(mv.hits > 1 && range[1] > 0){ try{ const m1 = new C.Move(gen, mv.originalName || moveName, { isCrit: !!crit, overrides: Object.assign({}, mv.overrides || {}, { multihit: 1 }) }); const r1 = C.calculate(gen, a, d, m1, field).range(); one = { min: r1[0], max: r1[1], pctMin: Math.round(r1[0] / max * 1000) / 10, pctMax: Math.round(r1[1] / max * 1000) / 10, hits: mv.hits }; }catch(e){} }
   return { min: range[0], max: range[1], maxHP: max, curHP: cur, pctMin: Math.round(range[0] / max * 1000) / 10, pctMax: Math.round(range[1] / max * 1000) / 10,
-    ko, desc, bp: mv.bp || SPECIAL_BP[moveName] || 0, cat: mv.category, type: mv.type, side };
+    ko, desc, bp: mv.bp || SPECIAL_BP[moveName] || 0, cat: mv.category, type: mv.type, side, one };
 }
 function speedOf(set, sideState){
   const p = mkPokemon(set); if(!p) return 0;
@@ -684,8 +689,15 @@ function chip(set, i, on, kind){
     <img src="${spriteOf(set.species)}" alt="" draggable="false"><span class="nm">${esc(set.nick || set.species)}</span><span class="lv">Lv ${set.level}</span>${hpBar(cur, max)}</div>`;
 }
 
+function aiScore(r){ return r ? (r.one ? r.one.max : r.max) : 0; }
+function aiPickIndex(attSet, defSet, t){
+  let bi = -1, bv = 0;
+  (attSet.moves || []).forEach((mn, i) => { const m = MOVES[mn]; if(!m || m.cat === 'Status') return; const r = runMove(attSet, defSet, mn, false, false, t); const v = Math.min(aiScore(r), r ? r.curHP : 0) || aiScore(r); if(v > bv){ bv = v; bi = i; } });
+  return bi;
+}
 function movesBlock(attSet, defSet, who, t){
   const mine = who === 'me';
+  const aiPick = mine ? -1 : aiPickIndex(attSet, defSet, t);
   return [0,1,2,3].map(i => {
     const mn = attSet.moves[i], m = MOVES[mn];
     const key = (mine ? 'm' : 'o') + i, crit = !!S.crit[key];
@@ -698,12 +710,12 @@ function movesBlock(attSet, defSet, who, t){
         if(r.curHP > 0){ if(r.min >= r.curHP) cls = 'ko'; else if(r.max >= r.curHP) cls = 'maybe'; }
         const flag = r.side ? ` <span class="rc">${esc(r.side)}</span>` : '';
         res = `<div class="dmg" title="${esc(r.desc)}">${r.pctMin} - ${r.pctMax}%<small>${r.min}-${r.max} HP</small></div>
-               <div class="ko">${crit ? '<span class="tag">CRIT</span> ' : ''}${esc(r.ko)}${flag}</div>`;
+               <div class="ko">${crit ? '<span class="tag">CRIT</span> ' : ''}${i === aiPick ? '<span class="tag aitag" title="The move the AI most likely picks: its strongest hit, counting only one hit of multi-hit moves like the Gen 5 AI does">AI pick</span> ' : ''}${esc(r.ko)}${flag}</div>${r.one && !mine ? `<div class="ai1" title="The Gen 5 AI judges multi-hit moves by a single hit, so it may not pick this move even when the full damage would KO">AI counts 1 hit: ${r.one.pctMin}-${r.one.pctMax}%</div>` : ''}${r.one && mine ? `<div class="ai1">${r.one.hits} hits &middot; 1 hit: ${r.one.pctMin}-${r.one.pctMax}%</div>` : ''}`;
       } else if(m.cat === 'Status'){ res = `<div class="dmg dim">-</div><div class="ko"></div>`; }
       else { res = `<div class="dmg dim">0%</div><div class="ko"></div>`; }
     } else { res = `<div class="dmg dim"></div><div class="ko"></div>`; }
     const btns = m && m.cat !== 'Status' ? `<div class="mbtn"><button class="sm ${crit ? 'act' : ''}" data-crit="${key}" title="Show critical hit damage">Crit</button><button class="sm hit" data-hit="${who}:${i}" title="Apply the lowest damage roll to the other Pokemon">Hit &darr;</button></div>` : '<div class="mbtn"></div>';
-    return `<div class="mv ${cls} ${crit ? 'crit' : ''}">
+    return `<div class="mv ${cls} ${crit ? 'crit' : ''} ${i === aiPick ? 'aipick' : ''}">
       <div class="mname"><input data-ac="move" autocomplete="off" data-w="${who}" data-f="move" data-i="${i}" value="${esc(mn)}" placeholder="Move ${i + 1}"><div class="meta">${meta}</div></div>
       <div class="mres">${res}</div>${btns}</div>`;
   }).join('');
@@ -737,7 +749,7 @@ function monPanel(title, set, who, other, t){
         <div class="types">${(sp ? sp.types : []).map(typeChip).join('')}${(() => { const mine = who === 'me', a = speedOf(set, mine ? S.mySide : S.oppSide), b = speedOf(other, mine ? S.oppSide : S.mySide); const first = a === b ? 'tie' : ((a > b) !== !!S.trickRoom ? '1st' : '2nd'); return `<span class="spd s${first}" title="Speed ${a} vs ${b}${S.trickRoom ? ' (Trick Room)' : ''}">Spe ${a} &middot; ${first === 'tie' ? 'tie' : 'moves ' + first}</span>`; })()}<span class="note">${set.nick ? '<b class="nick">' + esc(set.nick) + '</b> &middot; ' : ''}${esc(title)}${sp ? ' &middot; #' + sp.dex : ''}</span></div>
         <div class="hprow"><span>HP</span><input type="number" min="0" max="${max}" data-w="${who}" data-f="curhp" value="${cur}"><span class="of">/ ${max}</span>
           <input type="number" min="0" max="100" data-w="${who}" data-f="hppct" value="${max ? Math.round(cur / max * 100) : 0}"><span class="of">%</span>
-          <button class="sm" data-full="${who}">Full</button>${who === 'me' ? `<button class="sm ${set.dead ? 'act' : ''}" data-deadtog="1" title="Mark as dead for your Nuzlocke">${set.dead ? 'Dead' : 'Mark dead'}</button>` : ''}</div>
+          <button class="sm" data-full="${who}">Full</button>${isChanged(set, who, t) ? `<button class="sm act2" data-resetset="${who}" title="Undo your changes to this Pokemon (level, item, ability, nature, moves, IVs, EVs, stages). HP is kept.">Reset</button>${who === 'me' ? '<button class="sm" data-keepset="1" title="Keep these changes: make this the new reset point">Keep</button>' : ''}` : ''}${who === 'me' ? `<button class="sm ${set.dead ? 'act' : ''}" data-deadtog="1" title="Mark as dead for your Nuzlocke">${set.dead ? 'Dead' : 'Mark dead'}</button>` : ''}</div>
         ${hpBar(cur, max)}
       </div>
     </div>
@@ -872,7 +884,7 @@ function bestMove(att, def, attIsMine, t, mode){
   (att.moves || []).forEach(mn => {
     const m = MOVES[mn]; if(!m || m.cat === 'Status') return;
     const r = runMove(att, def, mn, false, attIsMine, t); if(!r) return;
-    const v = mode === 'min' ? r.pctMin : r.pctMax;
+    const v = mode === 'min' ? r.pctMin : (attIsMine ? r.pctMax : Math.min(r.one ? r.one.pctMax : r.pctMax, 100) + r.pctMax / 1000);
     if(!best || v > best.v) best = { mn, r, v };
   });
   return best;
@@ -1205,7 +1217,7 @@ function render(){
       <label>Hack <select id="game"><option value="vw" ${window.GAME === 'vw' ? 'selected' : ''}>Vintage White</option><option value="vw2" ${window.GAME === 'vw2' ? 'selected' : ''}>Volt White 2 Redux</option></select></label>
       <label>Game <select id="mode"><option value="main" ${S.mode === 'main' ? 'selected' : ''}>Main game</option><option value="post" ${S.mode === 'post' ? 'selected' : ''}>Post game</option></select></label>
       <label>My starter <select id="starter">${STARTERS.map(x => `<option ${S.starter === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
-      <span class="dataops"><button class="sm" id="backup" title="Download a backup of your run">Backup</button><label class="btnlike sm" title="Load a backup file">Restore<input type="file" id="restorefile" accept=".json" hidden></label><button class="sm ${S._resetArm ? 'act' : ''}" id="resetall" title="Clear your party, box, plans and settings">${S._resetArm ? 'Click again to reset' : 'Reset'}</button></span>
+      <span class="dataops"><button class="sm" id="backup" title="Export your party, box, plans and dead list to a file">Export</button><label class="btnlike sm" title="Import a file you exported">Import<input type="file" id="restorefile" accept=".json" hidden></label><button class="sm ${S._resetArm ? 'act' : ''}" id="resetall" title="Clear your party, box, plans and settings">${S._resetArm ? 'Click again to reset' : 'Reset'}</button></span>
       ${HAS_SEASONS ? `<label>Season <select id="season"><option value="Non-Winter Only" ${S.season === 'Non-Winter Only' ? 'selected' : ''}>Not winter</option><option value="Winter Only" ${S.season === 'Winter Only' ? 'selected' : ''}>Winter</option></select></label>` : ''}
     </div>
   </header>
@@ -1251,6 +1263,12 @@ function oppEditable(){
   if(!S.oppEdits[k][S.oppSel]) S.oppEdits[k][S.oppSel] = clone(ctx.opp);
   return S.oppEdits[k][S.oppSel];
 }
+const BASE_KEYS = ['species','level','statLevel','ability','item','nature','status','moves','ivs','evs','boosts'];
+function snapOf(set){ const o = {}; BASE_KEYS.forEach(k => { if(set[k] !== undefined) o[k] = clone(set[k]); }); return o; }
+function origOpp(t){ t = t || (S._ctx && S._ctx.t); if(!t) return null; const m = trainerMons(t)[S.oppSel]; return m ? snapOf(monToSet(m)) : null; }
+function baseOf(set, who, t){ if(who === 'opp') return origOpp(t); if(!set.base) set.base = snapOf(set); return set.base; }
+function isChanged(set, who, t){ const b = baseOf(set, who, t); return !!b && JSON.stringify(snapOf(set)) !== JSON.stringify(b); }
+function resetSet(who){ const tg = target(who), b = baseOf(tg, who); if(!b) return; BASE_KEYS.forEach(k => { delete tg[k]; }); Object.assign(tg, clone(b)); tg.curHP = Math.min(curHPof(tg), maxHPof(tg)); }
 function myActive(){ return S.activeList === 'box' && S.box[S.boxSel] ? S.box[S.boxSel] : S.party[S.partySel]; }
 function target(who){ return who === 'me' ? myActive() : oppEditable(); }
 function autoWeather(set){ const w = set && WEATHER_ABIL[set.ability]; if(w) S.weather = w; }
@@ -1367,8 +1385,10 @@ document.addEventListener('toggle', e => {
   if(e.target.classList.contains('aid')){ S.aiOpen = e.target.open; save(); }
 }, true);
 document.addEventListener('click', e => {
-  const b = e.target.closest('#backup,#resetall,[data-deadtog],[data-revive],[data-dex],[data-dexmode],[data-dexf],[data-gotrainer],[data-addparty],[data-mu],[data-muall],[data-phit],[data-pick],[data-tab],[data-clearslot],[data-open],[data-addturn],[data-delturn],#clearplan,[data-party],[data-box],[data-opp],[data-crit],[data-hit],[data-full],[data-go],[data-tog],[data-weather],[data-spikes],[data-fmt],#prev,#next,#addp,#delp,#healp,#resetfight,#clearfield,#togglefield');
+  const b = e.target.closest('[data-resetset],[data-keepset],#backup,#resetall,[data-deadtog],[data-revive],[data-dex],[data-dexmode],[data-dexf],[data-gotrainer],[data-addparty],[data-mu],[data-muall],[data-phit],[data-pick],[data-tab],[data-clearslot],[data-open],[data-addturn],[data-delturn],#clearplan,[data-party],[data-box],[data-opp],[data-crit],[data-hit],[data-full],[data-go],[data-tog],[data-weather],[data-spikes],[data-fmt],#prev,#next,#addp,#delp,#healp,#resetfight,#clearfield,#togglefield');
   if(!b){ if(!e.target.closest('.search') && $('#results')) $('#results').classList.add('hidden'); return; }
+  if(b.dataset.resetset){ resetSet(b.dataset.resetset); render(); return; }
+  if(b.dataset.keepset){ const tg = myActive(); tg.base = snapOf(tg); render(); toast('Changes kept'); return; }
   if(b.id === 'backup'){
     const c = Object.assign({}, S); delete c._ctx; delete c._resetArm;
     const blob = new Blob([JSON.stringify({ app: 'vw-calc', game: window.GAME || 'vw', v: 1, saved: new Date().toISOString(), state: c }, null, 1)], { type: 'application/json' });
